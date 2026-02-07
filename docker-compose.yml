@@ -1,0 +1,123 @@
+version: '3.8'
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: notification-sqlserver
+    environment:
+      - ACCEPT_EULA=Y
+      - SA_PASSWORD=YourStrong@Password
+      - MSSQL_PID=Developer
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    networks:
+      - notification-network
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: notification-rabbitmq
+    environment:
+      - RABBITMQ_DEFAULT_USER=guest
+      - RABBITMQ_DEFAULT_PASS=guest
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+      - notification-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: notification-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - notification-network
+
+  notification-api:
+    build:
+      context: .
+      dockerfile: src/NotificationService.API/Dockerfile
+    container_name: notification-api
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:80
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=NotificationService;User Id=sa;Password=YourStrong@Password;TrustServerCertificate=True;
+      - ConnectionStrings__Redis=redis:6379
+      - ConnectionStrings__RabbitMQ=amqp://guest:guest@rabbitmq:5672
+    ports:
+      - "5000:80"
+    depends_on:
+      - sqlserver
+      - rabbitmq
+      - redis
+    networks:
+      - notification-network
+
+  email-worker:
+    build:
+      context: .
+      dockerfile: src/NotificationService.EmailWorker/Dockerfile
+    container_name: notification-email-worker
+    environment:
+      - DOTNET_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=NotificationService;User Id=sa;Password=YourStrong@Password;TrustServerCertificate=True;
+      - ConnectionStrings__RabbitMQ=amqp://guest:guest@rabbitmq:5672
+    depends_on:
+      - sqlserver
+      - rabbitmq
+      - notification-api
+    networks:
+      - notification-network
+    deploy:
+      replicas: 2
+
+  sms-worker:
+    build:
+      context: .
+      dockerfile: src/NotificationService.SmsWorker/Dockerfile
+    container_name: notification-sms-worker
+    environment:
+      - DOTNET_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=NotificationService;User Id=sa;Password=YourStrong@Password;TrustServerCertificate=True;
+      - ConnectionStrings__RabbitMQ=amqp://guest:guest@rabbitmq:5672
+    depends_on:
+      - sqlserver
+      - rabbitmq
+      - notification-api
+    networks:
+      - notification-network
+    deploy:
+      replicas: 2
+
+  push-worker:
+    build:
+      context: .
+      dockerfile: src/NotificationService.PushWorker/Dockerfile
+    container_name: notification-push-worker
+    environment:
+      - DOTNET_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=NotificationService;User Id=sa;Password=YourStrong@Password;TrustServerCertificate=True;
+      - ConnectionStrings__RabbitMQ=amqp://guest:guest@rabbitmq:5672
+    depends_on:
+      - sqlserver
+      - rabbitmq
+      - notification-api
+    networks:
+      - notification-network
+    deploy:
+      replicas: 2
+
+networks:
+  notification-network:
+    driver: bridge
+
+volumes:
+  sqlserver-data:
+  rabbitmq-data:
+  redis-data:
